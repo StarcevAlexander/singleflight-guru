@@ -1,7 +1,14 @@
+#![deny(missing_docs)]
+
+//! Go-style singleflight: deduplicates concurrent identical calls,
+//! sharing one in-flight result across all waiters.
+
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex};
 
+/// Deduplicates concurrent executions keyed by `K`: the first caller
+/// leads, followers join and receive the same outcome.
 pub struct SingleFlight<K, V, E> {
     inflight: Mutex<HashMap<K, Arc<Entry<V, E>>>>,
 }
@@ -39,16 +46,19 @@ impl<K, V, E> SingleFlight<K, V, E>
 where
     K: Eq + std::hash::Hash,
 {
+    /// An empty group with no in-flight calls.
     pub fn new() -> Self {
         Self {
             inflight: Mutex::new(HashMap::new()),
         }
     }
 
+    /// Number of keys with an in-flight execution.
     pub fn in_flight(&self) -> usize {
         self.inflight.lock().unwrap().len()
     }
 
+    /// Drops the in-flight entry for `key`; the next call leads again.
     pub fn forget(&self, key: &K) {
         self.inflight.lock().unwrap().remove(key);
     }
@@ -60,6 +70,8 @@ where
     V: Send + Sync,
     E: Send + Sync,
 {
+    /// Runs `f` for `key`, or joins the call already running for it and
+    /// waits for its result.
     pub fn execute<F>(&self, key: K, f: F) -> Result<Arc<V>, Arc<E>>
     where
         F: FnOnce() -> Result<V, E>,
